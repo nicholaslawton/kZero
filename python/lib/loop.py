@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional, Tuple, Iterator, List
 
-import torch
 from torch import nn
 from torch.optim import Optimizer
 
@@ -20,6 +19,7 @@ from lib.data.group import DataGroup
 from lib.data.sampler import PositionSampler
 from lib.games import Game
 from lib.logger import Logger
+from lib.network_checkpoint import save_network_checkpoint, load_network_checkpoint
 from lib.plotter import LogPlotter, run_with_plotter
 from lib.save_onnx import save_onnx, save_muzero_onnx
 from lib.selfplay_client import SelfplaySettings, StartupSettings, SelfplayClient
@@ -276,7 +276,7 @@ class LoopSettings:
             if self.dummy_network is None:
                 initial_onnx_path = None
             else:
-                dummy_network = torch.jit.script(self.dummy_network())
+                dummy_network = self.dummy_network()
                 print("Dummy network parameters:")
                 print_param_count(dummy_network)
 
@@ -376,9 +376,11 @@ class LoopSettings:
                     logger.log("time", "train", time.perf_counter() - train_start)
 
                 # Always save the network (even if we didn't train, so this gen is complete and can be loaded)
-                torch.jit.save(network, gen.network_path_pt)
+                state_dict = save_network_checkpoint(network, gen.network_path_state)
 
-                export_network = torch.jit.load(gen.network_path_pt, map_location="cpu")
+                # Export from a fresh CPU copy of the saved state dict, leaving the training module untouched.
+                export_network = self.initial_network()
+                export_network.load_state_dict(state_dict, strict=True)
                 curr_onnx_path = self.save_tmp_onnx_network(export_network, f"network_{gen.gi}")
                 assert not os.path.exists(gen.network_path_onnx), f"Output path already exists: {gen.network_path_onnx}"
                 shutil.copy2(curr_onnx_path, gen.network_path_onnx)
@@ -392,8 +394,8 @@ class LoopSettings:
                 Path(gen.finished_path).touch()
 
                 # ONNX retention is managed by the evaluation/retention process.
-                # PT files are only needed for recent training resumption.
-                gen.cleanup_old_pt_files(gen.gi, keep_count=3)
+                # State-dict checkpoints are only needed for recent training resumption.
+                gen.cleanup_old_checkpoints(gen.gi, keep_count=3)
 
                 # Check for termination condition. A requested checkpoint takes precedence: the server will save the
                 # games after this generation, so keep processing files until it confirms.
@@ -441,11 +443,12 @@ class LoopSettings:
                 if prev is None:
                     print("Starting new run")
                     logger = Logger()
-                    network = torch.jit.script(self.initial_network())
+                    network = self.initial_network()
                 else:
                     print(f"Continuing run, first gen {gi}")
                     logger = Logger.load(self.log_path)
-                    network = torch.jit.load(prev.network_path_pt)
+                    network = self.initial_network()
+                    load_network_checkpoint(network, prev.network_path_state)
                 network.to(DEVICE)
                 return gen, buffer, logger, network
 
@@ -492,7 +495,7 @@ class Generation:
     gi: int
     simulations_path: str
     train_path: str
-    network_path_pt: str
+    network_path_state: str
     network_path_onnx: str
     finished_path: str
     settings_path: str
@@ -507,7 +510,7 @@ class Generation:
             gi=gi,
             simulations_path=simulations_path,
             train_path=train_path,
-            network_path_pt=os.path.join(train_path, "network.pt"),
+            network_path_state=os.path.join(train_path, "network.state.pt"),
             network_path_onnx=os.path.join(train_path, "network.onnx"),
             finished_path=os.path.join(train_path, "finished.txt"),
             settings_path=os.path.join(train_path, "settings.json"),
@@ -520,9 +523,10 @@ class Generation:
         return Generation.from_gi(self.settings, self.gi - 1)
 
 
-    def cleanup_old_pt_files(self, current_gen: int, keep_count: int = 3):
+    def cleanup_old_checkpoints(self, current_gen: int, keep_count: int = 3):
         """
-        Remove old TorchScript checkpoints to save disk space.
+        Remove old state-dict checkpoints to save disk space.
+        Legacy TorchScript .pt files are left untouched.
         ONNX files are retained or removed by the external retention manager.
         """
         if keep_count <= 0:
@@ -532,7 +536,7 @@ class Generation:
 
         training_path = self.settings.training_path
         first_kept_gen = current_gen - keep_count + 1
-        print(f"Cleaning up old PT checkpoints (keeping gen {first_kept_gen} through {current_gen})...")
+        print(f"Cleaning up old checkpoints (keeping gen {first_kept_gen} through {current_gen})...")
 
         kept = []
         removed_files = []
@@ -547,19 +551,19 @@ class Generation:
                 kept.append(gen_num)
                 continue
 
-            network_pt = os.path.join(gen_dir, "network.pt")
+            network_state = os.path.join(gen_dir, "network.state.pt")
 
             try:
-                if os.path.exists(network_pt):
-                    os.remove(network_pt)
-                    removed_files.append(f"gen_{gen_num}/network.pt")
+                if os.path.exists(network_state):
+                    os.remove(network_state)
+                    removed_files.append(f"gen_{gen_num}/network.state.pt")
             except Exception as e:
                 print(f"Warning: Failed to remove {gen_dir}: {e}")
 
         if kept:
-            print(f"Kept recent PT generations: {sorted(kept)}")
+            print(f"Kept recent checkpoint generations: {sorted(kept)}")
         if removed_files:
-            print(f"Removed {len(removed_files)} old PT files")
+            print(f"Removed {len(removed_files)} old checkpoint files")
 
 
 class LoopBuffer:

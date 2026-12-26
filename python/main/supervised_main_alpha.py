@@ -9,6 +9,7 @@ from lib.data.group import DataGroup
 from lib.data.sampler import PositionSampler
 from lib.games import Game
 from lib.logger import Logger
+from lib.network_checkpoint import load_network_checkpoint
 from lib.model.attention import AttentionTower
 from lib.model.post_act import ScalarHead, AttentionPolicyHead, PredictionHeads
 from lib.plotter import LogPlotter, run_with_plotter
@@ -105,7 +106,8 @@ def main(plotter: LogPlotter):
 
         logger = Logger.load(os.path.join(output_folder, "log.npz"))
         start_bi = last_bi + 1
-        network = torch.jit.load(os.path.join(output_folder, f"network_{last_bi}.pt"))
+        network = initial_network()
+        load_network_checkpoint(network, os.path.join(output_folder, f"network_{last_bi}.state.pt"))
 
     network.to(DEVICE)
     print_param_count(network)

@@ -11,6 +11,7 @@ from torch.optim import Optimizer
 
 from lib.data.sampler import PositionSampler
 from lib.logger import Logger
+from lib.network_checkpoint import save_network_checkpoint
 from lib.plotter import LogPlotter
 from lib.save_onnx import save_onnx
 from lib.schedule import Schedule
@@ -83,5 +84,5 @@ def supervised_loop(
             logger.save(os.path.join(output_folder, "log.npz"))
 
             print("Saving network")
-            torch.jit.script(network).save(os.path.join(output_folder, f"network_{bi}.pt"))
+            save_network_checkpoint(network, os.path.join(output_folder, f"network_{bi}.state.pt"))
             save_onnx(settings.game, os.path.join(output_folder, f"network_{bi}.onnx"), network, 4)

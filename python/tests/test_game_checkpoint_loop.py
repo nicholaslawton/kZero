@@ -20,6 +20,7 @@ def loop_settings(root: Path, **overrides):
         ),
         selfplay_settings=SimpleNamespace(as_dict=lambda: {"max_game_length": 450}),
         selfplay_path=str(root / "selfplay"), muzero=False, only_generate=False, target_gen=0, port=0,
+        initial_network=lambda: SimpleNamespace(load_state_dict=lambda *_args, **_kwargs: None),
         **overrides,
     )
     settings.game_checkpoint_path = LoopSettings.game_checkpoint_path.fget(settings)
@@ -64,8 +65,8 @@ class GameCheckpointLoopTests(unittest.TestCase):
                 return SimpleNamespace(
                     gi=index, train_path=str(path), settings_path=str(path / "settings.json"),
                     simulations_path=str(root / "selfplay" / f"games_{index}"),
-                    network_path_pt=str(path / "network.pt"), network_path_onnx=str(path / "network.onnx"),
-                    finished_path=str(path / "finished.txt"), cleanup_old_pt_files=lambda *a, **k: None,
+                    network_path_state=str(path / "network.state.pt"), network_path_onnx=str(path / "network.onnx"),
+                    finished_path=str(path / "finished.txt"), cleanup_old_checkpoints=lambda *a, **k: None,
                 )
 
             def export(_network, name):
@@ -91,8 +92,7 @@ class GameCheckpointLoopTests(unittest.TestCase):
                     patch("lib.selfplay_client.connect_to_selfplay_server", return_value=client_end), \
                     patch("lib.loop.Generation.from_gi", side_effect=lambda _, index: gen(index)), \
                     patch("lib.loop.DataFile.open"), patch("lib.loop.print_param_count"), \
-                    patch("lib.loop.json.dump"), patch("lib.loop.torch.jit.save"), \
-                    patch("lib.loop.torch.jit.load", return_value=network):
+                    patch("lib.loop.json.dump"), patch("lib.loop.save_network_checkpoint", return_value={}):
                 LoopSettings.run_loop_inner(settings, gen(0), buffer, logger, None, network)
 
             self.assertEqual(commands[3:], ["WaitForNewNetwork", "Checkpoint"])

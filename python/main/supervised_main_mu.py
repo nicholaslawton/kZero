@@ -1,7 +1,6 @@
 import itertools
 import os
 
-import torch.jit
 from torch import nn
 from torch.optim import AdamW
 
@@ -10,6 +9,7 @@ from lib.data.group import DataGroup
 from lib.data.sampler import PositionSampler
 from lib.games import Game
 from lib.logger import Logger
+from lib.network_checkpoint import save_network_checkpoint
 from lib.model.layers import Flip
 from lib.model.post_act import ResTower, ConcatInputsChannelwise, PredictionHeads, ScalarHead, DensePolicyHead
 from lib.networks import MuZeroNetworks
@@ -101,7 +101,7 @@ def main(plotter: LogPlotter):
         if bi % 100 == 0:
             logger.save(f"{output_path}/log.npz")
         if bi % 500 == 0:
-            torch.jit.save(torch.jit.script(networks), f"{output_path}/models_{bi}.pb")
+            save_network_checkpoint(networks, f"{output_path}/models_{bi}.state.pt")
 
         plotter.block_while_paused()
         print(f"bi: {bi}")
